@@ -4,3 +4,6 @@ __pycache__/
 
 # Osobní konfigurace (cesty ke složkám, uložená pozice okna) – šablona je config.example.json
 config.json
+
+# Lokální nastavení editoru
+.vscode/

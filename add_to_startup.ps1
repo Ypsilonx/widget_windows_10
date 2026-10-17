@@ -1,7 +1,7 @@
 # Vytvoří zástupce ve složce Po spuštění (shell:startup), takže se widget sám
 # nastartuje při přihlášení do Windows.
 # Zástupce míří přímo na pythonw.exe z .venv (běží bez konzolového okna) – záměrně
-# ne přes run_widget.vbs, protože VBScript Windows 11 postupně vypínají.
+# ne přes VBScript, protože ho Windows 11 postupně vypínají.
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $pythonw = Join-Path $scriptDir ".venv\Scripts\pythonw.exe"
 if (-not (Test-Path $pythonw)) {

@@ -66,8 +66,6 @@ Tiché spuštění bez konzole (pro běžné používání):
 ```
 
 (nebo dvojklik na zástupce vytvořeného přes `add_to_startup.ps1`, viz níže).
-Starší `run_widget.vbs` zatím funguje taky, ale Windows 11 VBScript postupně
-vypínají, takže na něj nespoléhej.
 
 ## Automatický start s Windows
 

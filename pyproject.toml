@@ -1,7 +1,7 @@
 [project]
 name = "project-dashboard"
 version = "0.1.0"
-description = "Add your description here"
+description = "Widget na plochu Windows se seznamem projektů a semaforem podle stáří změny"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
