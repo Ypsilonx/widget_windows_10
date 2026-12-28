@@ -8,12 +8,17 @@ typu node_modules balíčků).
 
 import fnmatch
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 # Kolik projektů se prochází souběžně při zjišťování data poslední změny.
 # Jde o I/O (čekání na disk), takže i s Python GIL to reálně zrychluje.
 MAX_SCAN_WORKERS = 8
+
+# Soubory s datem změny dál v budoucnosti se ignorují (vadné datum, např. z rozbalených
+# herních dat). Den rezervy pokrývá drobné rozdíly hodin a časových pásem.
+FUTURE_TOLERANCE_SECONDS = 86400
 
 
 @dataclass
@@ -43,8 +48,10 @@ def _project_last_modified(dir_path: str, skip_set: set[str]) -> float:
     Mtime samotné složky projektu na Windows odráží jen změny přímo v jejím
     obsahu (přejmenování/smazání položky), ne úpravu souboru o úroveň níž –
     proto je potřeba reálně projít soubory a vzít z nich nejnovější mtime.
+    Soubory s datem v budoucnosti se nepočítají, jinak by projekt držely trvale nahoře.
     """
     latest = 0.0
+    max_valid = time.time() + FUTURE_TOLERANCE_SECONDS
 
     def scan(current_path: str) -> None:
         nonlocal latest
@@ -57,7 +64,7 @@ def _project_last_modified(dir_path: str, skip_set: set[str]) -> float:
                                 scan(entry.path)
                         else:
                             mtime = entry.stat(follow_symlinks=False).st_mtime
-                            if mtime > latest:
+                            if latest < mtime <= max_valid:
                                 latest = mtime
                     except OSError:
                         continue
