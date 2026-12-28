@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import threading
 import time
+import tkinter as tk
+from collections.abc import Callable
 from datetime import datetime
 
 import customtkinter as ctk
@@ -28,6 +30,12 @@ ICON_PATH = os.path.join(BASE_DIR, "assets", "icon.ico")
 SEMAFOR_GREEN_DAYS = 7
 SEMAFOR_YELLOW_DAYS = 30
 SEMAFOR_COLORS = {"green": "#2ecc71", "yellow": "#f1c40f", "red": "#e74c3c"}
+
+# Vzhled řádku seznamu; barvy jsou dvojice (světlý, tmavý režim), rozměry v px před DPI škálováním.
+ROW_HEIGHT = 28
+ROW_HOVER_COLOR = ("gray85", "gray25")
+ROW_DATE_COLOR = ("gray45", "gray60")
+ROW_DATE_FONT_SIZE = 11
 
 
 def load_config() -> dict:
@@ -59,6 +67,157 @@ def _format_date(last_modified: float) -> str:
     if last_modified <= 0:
         return "?"
     return datetime.fromtimestamp(last_modified).strftime("%d.%m.%Y")
+
+
+class ProjectRow(tk.Frame):
+    """Jeden klikatelný řádek seznamu: semafor tečka, jméno, datum.
+
+    Záměrně z čistých tk widgetů: CTk widgety si každý kreslí vlastní canvas
+    a u desítek projektů kvůli tomu okno při vykreslení na sekundy zamrzalo.
+    """
+
+    def __init__(self, master: "ProjectList", project: Project, on_open: Callable[[Project], None]) -> None:
+        super().__init__(master, cursor="hand2")
+        self._bg = self._hover_bg = ""
+        self.dot = tk.Label(self, text="●")
+        self.name_label = tk.Label(self, anchor="w")
+        self.date_label = tk.Label(self)
+        self.grid_columnconfigure(1, weight=1)
+        self.dot.grid(row=0, column=0)
+        self.name_label.grid(row=0, column=1, sticky="ew")
+        self.date_label.grid(row=0, column=2)
+        self._parts = (self, self.dot, self.name_label, self.date_label)
+        for label in self._parts[1:]:
+            label.configure(bd=0, padx=0, pady=0, highlightthickness=0)
+        for widget in self._parts:
+            widget.bind("<Button-1>", lambda _e: on_open(self.project))
+            widget.bind("<Enter>", lambda _e: self._set_background(self._hover_bg))
+            widget.bind("<Leave>", lambda _e: self._set_background(self._bg))
+        self.update_project(project)
+
+    def update_project(self, project: Project) -> None:
+        """Přepíše údaje řádku podle nového výsledku skenu."""
+        self.project = project
+        self.dot.configure(fg=_semafor_color(project.last_modified))
+        self.name_label.configure(text=project.name)
+        self.date_label.configure(text=_format_date(project.last_modified))
+
+    def apply_style(self, style: dict) -> None:
+        """Nastaví barvy, fonty a rozměry připravené v `ProjectList._row_style`."""
+        self._bg, self._hover_bg = style["bg"], style["hover_bg"]
+        self._set_background(self._bg)
+        self.dot.configure(font=style["font"])
+        self.name_label.configure(font=style["font"], fg=style["text_color"])
+        self.date_label.configure(font=style["date_font"], fg=style["date_color"])
+        gap = style["gap"]
+        self.grid_rowconfigure(0, minsize=style["height"])
+        self.grid_columnconfigure(0, minsize=6 * gap)
+        self.dot.grid_configure(padx=gap)
+        self.date_label.grid_configure(padx=(gap * 3 // 2, gap))
+
+    def _set_background(self, color: str) -> None:
+        """Obarví pozadí celého řádku (tk popisky průhlednost neumí)."""
+        for widget in self._parts:
+            widget.configure(bg=color)
+
+
+class ProjectList(ctk.CTkScrollableFrame):
+    """Posuvný seznam projektů, který řádky mezi překresleními znovu používá.
+
+    Tk řádky neznají motiv ani DPI škálování CTk, proto jim je seznam při
+    každé změně předá sám (`_set_appearance_mode`, `_set_scaling`).
+    """
+
+    def __init__(self, master, on_open: Callable[[Project], None]) -> None:
+        self._rows: dict[str, ProjectRow] = {}  # klíč = cesta projektu
+        self._visible: list[str] = []
+        super().__init__(master, fg_color="transparent")
+        self._on_open = on_open
+        self._font = ctk.CTkFont()
+        self._date_font = ctk.CTkFont(size=ROW_DATE_FONT_SIZE)
+        self._message = ctk.CTkLabel(self, text="")
+
+    def set_projects(self, projects: list[Project]) -> None:
+        """Sladí řádky s výsledkem skenu: zmizelé smaže, stávající aktualizuje, nové vytvoří."""
+        current_paths = {p.path for p in projects}
+        for path in self._rows.keys() - current_paths:
+            self._rows.pop(path).destroy()
+        self._visible = [path for path in self._visible if path in current_paths]
+
+        style = self._row_style()
+        for project in projects:
+            row = self._rows.get(project.path)
+            if row:
+                row.update_project(project)
+            else:
+                row = self._rows[project.path] = ProjectRow(self, project, self._on_open)
+                row.apply_style(style)
+
+    def show(self, projects: list[Project]) -> None:
+        """Zobrazí jen zadané projekty v daném pořadí; ostatní řádky skryje, nemaže."""
+        paths = [p.path for p in projects]
+        if not paths:
+            self.show_message("Nic nenalezeno")
+            return
+        self._message.pack_forget()
+        if paths == self._visible:
+            return
+        if set(paths) != set(self._visible):
+            self._parent_canvas.yview_moveto(0)
+        self._hide_rows()
+        for path in paths:
+            self._pack_row(self._rows[path])
+        self._visible = paths
+
+    def show_message(self, text: str) -> None:
+        """Místo řádků zobrazí hlášku."""
+        self._hide_rows()
+        self._parent_canvas.yview_moveto(0)
+        self._message.configure(text=text)
+        self._message.pack(pady=20)
+
+    def _hide_rows(self) -> None:
+        """Skryje všechny zobrazené řádky."""
+        for path in self._visible:
+            self._rows[path].pack_forget()
+        self._visible = []
+
+    def _pack_row(self, row: ProjectRow) -> None:
+        """Umístí řádek na konec seznamu s odsazením podle DPI."""
+        row.pack(fill="x", pady=self._apply_widget_scaling(1), padx=self._apply_widget_scaling(2))
+
+    def _row_style(self) -> dict:
+        """Spočítá vzhled řádku pro aktuální motiv a DPI škálování."""
+        return {
+            "bg": tk.Frame.cget(self, "bg"),
+            "hover_bg": self._apply_appearance_mode(ROW_HOVER_COLOR),
+            "text_color": self._apply_appearance_mode(ctk.ThemeManager.theme["CTkLabel"]["text_color"]),
+            "date_color": self._apply_appearance_mode(ROW_DATE_COLOR),
+            "font": self._apply_font_scaling(self._font),
+            "date_font": self._apply_font_scaling(self._date_font),
+            "height": self._apply_widget_scaling(ROW_HEIGHT),
+            "gap": self._apply_widget_scaling(4),
+        }
+
+    def _restyle_rows(self) -> None:
+        """Znovu nastaví vzhled všech řádků po změně motivu nebo DPI."""
+        if not self._rows:
+            return
+        style = self._row_style()
+        for row in self._rows.values():
+            row.apply_style(style)
+        for path in self._visible:
+            self._pack_row(self._rows[path])
+
+    def _set_appearance_mode(self, mode_string: str) -> None:
+        """Volá CTk při přepnutí světlého/tmavého režimu."""
+        super()._set_appearance_mode(mode_string)
+        self._restyle_rows()
+
+    def _set_scaling(self, new_widget_scaling: float, new_window_scaling: float) -> None:
+        """Volá CTk při změně DPI (např. přesun na jiný monitor)."""
+        super()._set_scaling(new_widget_scaling, new_window_scaling)
+        self._restyle_rows()
 
 
 class DashboardWidget(ctk.CTk):
@@ -119,7 +278,7 @@ class DashboardWidget(ctk.CTk):
         search_entry = ctk.CTkEntry(border, textvariable=self.search_var, placeholder_text="Hledat...")
         search_entry.pack(fill="x", padx=10, pady=8)
 
-        self.list_frame = ctk.CTkScrollableFrame(border, fg_color="transparent")
+        self.list_frame = ProjectList(border, on_open=self.open_project)
         self.list_frame.pack(fill="both", expand=True, padx=5, pady=(0, 10))
 
         self._build_resize_grip(border)
@@ -179,8 +338,8 @@ class DashboardWidget(ctk.CTk):
             side="right", padx=(0, 4)
         )
 
-        refresh_btn = ctk.CTkButton(header, text="⟳", width=24, height=24, command=self.refresh_projects)
-        refresh_btn.pack(side="right", padx=(0, 4))
+        self.refresh_btn = ctk.CTkButton(header, text="⟳", width=24, height=24, command=self.refresh_projects)
+        self.refresh_btn.pack(side="right", padx=(0, 4))
 
         # Přetahování okna myší – bez OS titulku by jinak nešlo widget přesunout (pokud není zamčený).
         for widget in (header,):
@@ -242,9 +401,10 @@ class DashboardWidget(ctk.CTk):
             return
 
         self._is_scanning = True
-        for widget in self.list_frame.winfo_children():
-            widget.destroy()
-        ctk.CTkLabel(self.list_frame, text="Načítám...").pack(pady=20)
+        self.refresh_btn.configure(state="disabled")
+        # Při obnovení zůstává starý seznam vidět, hláška je jen pro prázdné okno po startu.
+        if not self._all_projects:
+            self.list_frame.show_message("Načítám...")
 
         cfg = self.config_data
 
@@ -268,45 +428,15 @@ class DashboardWidget(ctk.CTk):
             self.after(100, self._poll_scan_result)
             return
         self._is_scanning = False
+        self.refresh_btn.configure(state="normal")
         self._all_projects = projects
+        self.list_frame.set_projects(projects)
         self._render_list()
 
     def _render_list(self) -> None:
-        """Vykreslí (přefiltrovaný) seznam projektů – semafor, jméno, datum poslední změny."""
-        for widget in self.list_frame.winfo_children():
-            widget.destroy()
-
+        """Zobrazí projekty odpovídající hledanému textu (bez textu všechny)."""
         query = self.search_var.get().lower().strip()
-        projects = [p for p in self._all_projects if query in p.name.lower()] if query else self._all_projects
-
-        if not projects:
-            ctk.CTkLabel(self.list_frame, text="Nic nenalezeno").pack(pady=20)
-            return
-
-        for project in projects:
-            self._build_row(project)
-
-    def _build_row(self, project: Project) -> None:
-        """Sestaví jeden řádek seznamu: semafor tečka, jméno, datum – celý klikatelný."""
-        row = ctk.CTkFrame(self.list_frame, fg_color="transparent", cursor="hand2")
-        row.pack(fill="x", pady=1, padx=2)
-
-        dot = ctk.CTkLabel(row, text="●", width=16, text_color=_semafor_color(project.last_modified))
-        dot.pack(side="left", padx=(4, 4))
-
-        name_label = ctk.CTkLabel(row, text=project.name, anchor="w")
-        name_label.pack(side="left", fill="x", expand=True)
-
-        date_label = ctk.CTkLabel(
-            row, text=_format_date(project.last_modified),
-            text_color=("gray45", "gray60"), font=ctk.CTkFont(size=11),
-        )
-        date_label.pack(side="right", padx=(6, 4))
-
-        for widget in (row, dot, name_label, date_label):
-            widget.bind("<Button-1>", lambda _e, p=project: self.open_project(p))
-            widget.bind("<Enter>", lambda _e, r=row: r.configure(fg_color=("gray85", "gray25")))
-            widget.bind("<Leave>", lambda _e, r=row: r.configure(fg_color="transparent"))
+        self.list_frame.show([p for p in self._all_projects if query in p.name.lower()])
 
     def open_project(self, project: Project) -> None:
         """Otevře vybraný projekt v editoru definovaném v configu (výchozí: VS Code)."""

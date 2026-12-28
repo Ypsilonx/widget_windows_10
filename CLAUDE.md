@@ -13,7 +13,7 @@ Doména: python-uv (+ desktop-gui, customtkinter) – obecná pravidla domény j
 ## Mapa projektu
 
 - `main.py` – vstupní bod
-- `gui.py` – hlavní okno `DashboardWidget`: config, hlavička (zámek, ⚙), drag/resize, vyhledávání, seznam, skenování na pozadí
+- `gui.py` – hlavní okno `DashboardWidget`: config, hlavička (zámek, ⚙), drag/resize, vyhledávání, seznam, skenování na pozadí; seznam `ProjectList` a řádek `ProjectRow`
 - `scanner.py` – hledání projektů podle markerů a datum poslední změny (bez GUI)
 - `settings_dialog.py` – dialog pro správu sledovaných složek
 - `taskbar.py`, `window_style.py` – WinAPI úpravy bezrámečkového okna (taskbar, kulaté rohy)
@@ -28,3 +28,4 @@ Doména: python-uv (+ desktop-gui, customtkinter) – obecná pravidla domény j
 - **Autostart bez VBScriptu:** zástupce `.lnk` míří přímo na `.venv\Scripts\pythonw.exe`, protože Win11 VBScript vypínají.
 - **Skenování na pozadí:** vlákno předává výsledek přes polling `after(100, …)`. Příznak `_is_scanning` brání souběžným skenům při opakovaném kliku na obnovení. Vyhledávání má debounce 300 ms (`after_cancel` + `after`).
 - Skener používá rekurzivní `os.scandir` místo `os.walk`, protože dává čas změny bez dalšího I/O.
+- **Řádky seznamu jsou čisté `tk` widgety** (odchylka od customtkinter): 76 řádků z CTk widgetů se kreslilo asi 2 s a okno zamrzalo, s `tk` asi 0,6 s. Řádky se při hledání jen skrývají a při obnovení aktualizují. Motiv a DPI jim předává `ProjectList` (`_set_appearance_mode`, `_set_scaling`).
